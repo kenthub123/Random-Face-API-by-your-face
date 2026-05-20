@@ -1,27 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Face Expression Guide</title>
+<link rel="stylesheet" href="style.css">
+<style>
+
+</style>
+</head>
+<body>
+
+<header>
+  <h1>FacDet</h1>
+  <div id="status">
+    <div id="status-dot"></div>
+    <span id="status-text">Click Start Camera</span>
+  </div>
+  <button id="start-btn">▶ Start Camera</button>
+</header>
+
+<div class="main">
+
+  <!-- LEFT: webcam -->
+  <div class="cam-side">
+    <div class="cam-box">
+      <video id="video" autoplay playsinline muted></video>
+      <canvas id="face-canvas"></canvas>
+      <div class="no-cam" id="no-cam">
+        <div class="icon">📷</div>
+        <p>Click "Start Camera" to begin</p>
+      </div>
+      <div class="expr-tag" id="expr-tag">Waiting…</div>
+    </div>
+
+    <div class="conf-bars">
+      <div class="bar-item" id="bar-smile" style="--c:#4caf50">
+        <div class="bar-top"><span class="bar-label">😄 Smile</span><span class="bar-pct" id="pct-smile">0%</span></div>
+        <div class="bar-track"><div class="bar-fill" id="fill-smile"></div></div>
+      </div>
+      <div class="bar-item" id="bar-frown" style="--c:#ef5350">
+        <div class="bar-top"><span class="bar-label">😟 Sad</span><span class="bar-pct" id="pct-frown">0%</span></div>
+        <div class="bar-track"><div class="bar-fill" id="fill-frown"></div></div>
+      </div>
+      <div class="bar-item" id="bar-surprised" style="--c:#ffca28">
+        <div class="bar-top"><span class="bar-label">😲 Surprised</span><span class="bar-pct" id="pct-surprised">0%</span></div>
+        <div class="bar-track"><div class="bar-fill" id="fill-surprised"></div></div>
+      </div>
+      <div class="bar-item" id="bar-neutral" style="--c:#90a4ae">
+        <div class="bar-top"><span class="bar-label">😐 Neutral</span><span class="bar-pct" id="pct-neutral">0%</span></div>
+        <div class="bar-track"><div class="bar-fill" id="fill-neutral"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT: expression guide -->
+  <div class="guide-side">
+    <div class="guide-top">
+      <div class="sec-label">Detected Expression</div>
+      <div class="ref-card" id="ref-card">
+        <div class="ref-photo-wrap">
+          <div class="ref-placeholder" id="ref-placeholder">
+            <span class="big">🙂</span>
+            Make an expression to see your photo
+          </div>
+          <img class="ref-photo" id="ref-photo" src="" alt="">
+        </div>
+        <div class="ref-info">
+          <div class="ref-name" id="ref-name">—</div>
+          <div class="ref-desc" id="ref-desc">Start the camera and make an expression.</div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+</div>
+
+<!-- MediaPipe -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+
+<script>
 const DATA = {
   neutral: {
     name: 'Neutral',
     desc: 'Relaxed, resting face. No strong muscle activation.',
     color: '#90a4ae',
-    photo: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400&h=300&fit=crop&crop=face'
+    photo: 'assets/sad.jpg'
   },
   smile: {
     name: 'Smile / Happy',
     desc: 'Mouth corners raised, cheeks lifted. A genuine joyful expression.',
     color: '#4caf50',
-    photo: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=400&h=300&fit=crop&crop=face'
+    photo: 'assets/smile.jpg'
   },
   frown: {
     name: 'Frown / Sad',
     desc: 'Mouth corners pulled down, brow slightly furrowed.',
     color: '#ef5350',
-    photo: 'https://images.unsplash.com/photo-1542909168-82c3e7fdca5c?w=400&h=300&fit=crop&crop=face'
+    photo: 'assets/sad.jpg'
   },
   surprised: {
     name: 'Surprised',
     desc: 'Eyebrows raised high, eyes wide open, mouth may open.',
     color: '#ffca28',
-    photo: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&h=300&fit=crop&crop=face'
+    photo: 'assets/surprise.jpg'
   }
 };
 
@@ -31,8 +115,9 @@ let stream = null;
 let pinnedExpr = null;
 let currentExpr = 'neutral';
 let lastShown = null;
+let cameraStarted = false;  // track if camera ever fired
 let smooth = { smile: 0, frown: 0, surprised: 0, neutral: 1 };
-const ALPHA = 0.18;  // EMA smoothing
+const ALPHA = 0.18;
 
 const video  = document.getElementById('video');
 const canvas = document.getElementById('face-canvas');
@@ -56,6 +141,7 @@ async function start() {
 
     document.getElementById('no-cam').style.display = 'none';
     running = true;
+    cameraStarted = true;
     document.getElementById('start-btn').textContent = '■ Stop';
     setStatus('Loading face model…', 'yellow');
     initMesh();
@@ -112,7 +198,6 @@ function onResults(res) {
   if (!res.multiFaceLandmarks || !res.multiFaceLandmarks.length) {
     setStatus('No face detected — look at the camera', 'yellow');
     document.getElementById('expr-tag').textContent = 'No face found';
-    // decay smoothed scores
     for (const k in smooth) smooth[k] = smooth[k] * 0.92 + (k === 'neutral' ? 0.08 : 0);
     renderBars(null);
     return;
@@ -122,7 +207,6 @@ function onResults(res) {
   drawMesh(lm);
   const scores = calcScores(lm);
 
-  // EMA smooth
   for (const k in smooth) smooth[k] += ALPHA * (scores[k] - smooth[k]);
 
   const best = pinnedExpr || topKey(smooth);
@@ -143,51 +227,32 @@ function d(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
 function cl(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 function topKey(obj) { return Object.keys(obj).reduce((a,b) => obj[a] >= obj[b] ? a : b); }
 
-// ── Score expressions from landmarks ──────────────────────
+// ── Score expressions ──────────────────────────────────────
 function calcScores(lm) {
-  const W = canvas.width, H = canvas.height;
-
-  // Normalize by face height (chin to forehead)
   const faceH = d(pt(lm,10), pt(lm,152)) || 1;
-
-  // Mouth width (corners 61 → 291) and mouth open (top 13 → bottom 14)
   const mouthW  = d(pt(lm,61), pt(lm,291)) / faceH;
   const mouthOp = d(pt(lm,13), pt(lm,14))  / faceH;
-
-  // Corner lift: are mouth corners above or below the midpoint of the lips?
   const midLipY  = (pt(lm,0).y  + pt(lm,17).y) / 2;
   const cornerY  = (pt(lm,61).y + pt(lm,291).y) / 2;
-  const lift     = (midLipY - cornerY) / faceH;   // positive = corners are higher = smile
-
-  // Brow raise (brow landmark vs eye landmark)
+  const lift     = (midLipY - cornerY) / faceH;
   const leftBE  = d(pt(lm,66),  pt(lm,159))  / faceH;
   const rightBE = d(pt(lm,296), pt(lm,386))  / faceH;
   const browUp  = (leftBE + rightBE) / 2;
-
-  // Eye openness
   const leftEO  = d(pt(lm,159), pt(lm,145)) / faceH;
   const rightEO = d(pt(lm,386), pt(lm,374)) / faceH;
   const eyeOp   = (leftEO + rightEO) / 2;
 
-  // ── Smile: wide + corners lifted
   let smile = cl((mouthW - 0.27) * 7, 0, 1) * 0.55
             + cl(lift * 14,          0, 1) * 0.45;
   smile = cl(smile, 0, 1);
-
-  // ── Frown: corners drooping
   let frown = cl((-lift - 0.005) * 16, 0, 1);
   frown = cl(frown, 0, 1);
-
-  // ── Surprised: open mouth + raised brows + wide eyes
   let surprised = cl((mouthOp - 0.03) * 20, 0, 1) * 0.4
                 + cl((browUp  - 0.08) * 12, 0, 1) * 0.35
                 + cl((eyeOp   - 0.02) * 18, 0, 1) * 0.25;
   surprised = cl(surprised, 0, 1);
-
-  // ── Neutral: residual
   let neutral = cl(1 - Math.max(smile, frown, surprised), 0, 1);
 
-  // Normalize
   const total = smile + frown + surprised + neutral || 1;
   return {
     smile:     smile     / total,
@@ -199,29 +264,20 @@ function calcScores(lm) {
 
 // ── Draw mesh ──────────────────────────────────────────────
 const SEGS = [
-  // jaw
   [0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,7],[7,8],[8,9],[9,10],
   [10,11],[11,12],[12,13],[13,14],[14,15],[15,16],
-  // left eye
   [33,7],[7,163],[163,144],[144,145],[145,153],[153,154],[154,155],[155,133],
   [33,246],[246,161],[161,160],[160,159],[159,158],[158,157],[157,173],[173,133],
-  // right eye
   [263,249],[249,390],[390,373],[373,374],[374,380],[380,381],[381,382],[382,362],
   [263,466],[466,388],[388,387],[387,386],[386,385],[385,384],[384,398],[398,362],
-  // left brow
   [70,63],[63,105],[105,66],[66,107],[107,55],[55,65],[65,52],[52,53],[53,46],
-  // right brow
   [300,293],[293,334],[334,296],[296,336],[336,285],[285,295],[295,282],[282,283],[283,276],
-  // nose
   [168,6],[6,197],[197,195],[195,5],[4,1],[1,19],[19,94],[94,2],
   [98,97],[97,2],[2,326],[326,327],[327,294],
-  // lips outer
   [61,146],[146,91],[91,181],[181,84],[84,17],[17,314],[314,405],[405,321],[321,375],[375,291],
   [61,185],[185,40],[40,39],[39,37],[37,0],[0,267],[267,269],[269,270],[270,409],[409,291],
-  // lips inner
   [78,95],[95,88],[88,178],[178,87],[87,14],[14,317],[317,402],[402,318],[318,324],[324,308],
   [78,191],[191,80],[80,81],[81,82],[82,13],[13,312],[312,311],[311,310],[310,415],[415,308],
-  // face oval
   [10,338],[338,297],[297,332],[332,284],[284,251],[251,389],[389,356],[356,454],
   [454,323],[323,361],[361,288],[288,397],[397,365],[365,379],[379,378],[378,400],
   [400,377],[377,152],[152,148],[148,176],[176,149],[149,150],[150,136],[136,172],
@@ -232,11 +288,9 @@ const SEGS = [
 function drawMesh(lm) {
   const color = DATA[currentExpr].color;
   const W = canvas.width, H = canvas.height;
-
   ctx.strokeStyle = color;
   ctx.lineWidth = 0.9;
   ctx.globalAlpha = 0.5;
-
   for (const [a, b] of SEGS) {
     if (!lm[a] || !lm[b]) continue;
     ctx.beginPath();
@@ -244,8 +298,6 @@ function drawMesh(lm) {
     ctx.lineTo(lm[b].x * W, lm[b].y * H);
     ctx.stroke();
   }
-
-  // highlight key points
   const key = [33,133,159,145,362,263,386,374,61,291,0,17,107,336,4,168];
   ctx.fillStyle = color;
   ctx.globalAlpha = 0.95;
@@ -276,20 +328,27 @@ function renderGuide(expr) {
   if (expr === lastShown) return;
   lastShown = expr;
 
-  const d = DATA[expr];
-  document.getElementById('ref-card').style.borderColor = d.color;
-  document.getElementById('ref-photo').src = d.photo;
-  document.getElementById('ref-name').textContent  = d.name;
-  document.getElementById('ref-name').style.color  = d.color;
-  document.getElementById('ref-desc').textContent  = d.desc;
+  const info = DATA[expr];
+  const refPhoto = document.getElementById('ref-photo');
+  const placeholder = document.getElementById('ref-placeholder');
 
-  ['smile','frown','surprised','neutral'].forEach(k => {
-    document.getElementById('gal-' + k).classList.toggle('sel', k === expr);
-  });
+  if (expr === 'neutral') {
+    refPhoto.classList.remove('visible');
+    refPhoto.src = '';
+    placeholder.style.display = 'flex';
+  } else {
+    refPhoto.src = info.photo;
+    refPhoto.classList.add('visible');
+    placeholder.style.display = 'none';
+  }
+
+  document.getElementById('ref-card').style.borderColor = info.color;
+  document.getElementById('ref-name').textContent = info.name;
+  document.getElementById('ref-name').style.color  = info.color;
+  document.getElementById('ref-desc').textContent  = info.desc;
 }
 
-// ── Manual pin ─────────────────────────────────────────────
-function pin(expr) {
-  pinnedExpr = (pinnedExpr === expr) ? null : expr;
-  if (pinnedExpr) renderGuide(pinnedExpr);
-}
+
+</script>
+</body>
+</html>
